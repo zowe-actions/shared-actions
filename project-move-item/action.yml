@@ -68,27 +68,44 @@ runs:
       if: ${{ github.event.issue && steps.get-project-fields.outputs.statusNames }}
       shell: python
 
-    - uses: titoportas/update-project-fields@v0.1.0
+    - run: |
+        project_id=$(gh project view "$PROJECT_NUMBER" --owner "$PROJECT_OWNER" --format json --jq .id)
+        field=$(gh project field-list "$PROJECT_NUMBER" --owner "$PROJECT_OWNER" --format json \
+          --jq '.fields[] | select(.name == "Status")')
+        field_id=$(jq -r .id <<< "$field")
+        option_id=$(jq -r --arg s "$ITEM_STATUS" '.options[] | select(.name == $s) | .id' <<< "$field")
+        if [ -z "$option_id" ]; then
+          echo "::error::No Status option named '$ITEM_STATUS'"
+          exit 1
+        fi
+        gh project item-edit --id "$ITEM_ID" --project-id "$project_id" \
+          --field-id "$field_id" --single-select-option-id "$option_id"
+      env:
+        GITHUB_TOKEN: ${{ inputs.project-token }}
+        PROJECT_NUMBER: ${{ inputs.project-number }}
+        PROJECT_OWNER: ${{ inputs.project-owner }}
+        ITEM_STATUS: ${{ inputs.item-status }}
+        ITEM_ID: ${{ steps.add-to-project.outputs.itemId }}
       if: ${{ steps.compare-status-names.outputs.compareResult != '1' }}
-      with:
-        project-url: https://github.com/orgs/${{ inputs.project-owner }}/projects/${{ inputs.project-number }}
-        github-token: ${{ inputs.project-token }}
-        item-id: ${{ steps.add-to-project.outputs.itemId }}
-        field-keys: Status
-        field-values: ${{ inputs.item-status }}
+      shell: bash
 
     - run: |
         response=$(curl -fs -H "Authorization: Token $GITHUB_TOKEN" \
-          https://api.github.com/repos/${{ github.repository }}/collaborators/${{ github.event.pull_request.user.login }}/permission)
+          "https://api.github.com/repos/$REPO/collaborators/$AUTHOR/permission")
         echo "hasWrite=$(echo $response | jq -r '.user.permissions.push')" >> "$GITHUB_OUTPUT"
       env:
         GITHUB_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        AUTHOR: ${{ github.event.pull_request.user.login }}
       id: check-author-permissions
       if: ${{ inputs.assign-author == 'true' && github.event.pull_request && toJSON(github.event.pull_request.assignees) == '[]' && github.event.pull_request.user.type != 'Bot' }}
       shell: bash
 
-    - run: gh pr edit ${{ github.event.pull_request.number }} --repo ${{ github.repository }} --add-assignee ${{ github.event.pull_request.user.login }}
+    - run: gh pr edit "$PR_NUMBER" --repo "$REPO" --add-assignee "$AUTHOR"
       env:
         GITHUB_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+        AUTHOR: ${{ github.event.pull_request.user.login }}
       if: ${{ steps.check-author-permissions.outputs.hasWrite == 'true' }}
       shell: bash
