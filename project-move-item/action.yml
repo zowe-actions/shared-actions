@@ -68,14 +68,14 @@ runs:
         status_names = os.environ["STATUS_NAMES"].split(",")
         find_similar = lambda xs, x: next(i for i, y in enumerate(xs) if dl.SequenceMatcher(None, x, y).ratio() > 0.5)
         old_status_idx = find_similar(status_names, os.environ["OLD_STATUS"])
-        new_status_idx = find_similar(status_names, os.environ["ITEM_STATUS"])
+        new_status_idx = find_similar(status_names, os.environ["NEW_STATUS"])
         cmp = lambda a, b: (a > b) - (a < b)
         with open(os.environ["GITHUB_OUTPUT"], 'a') as f:
           f.write("compareResult=" + str(cmp(old_status_idx, new_status_idx)) + "\n")
       env:
         STATUS_NAMES: ${{ steps.get-project-fields.outputs.statusNames }}
         OLD_STATUS: ${{ steps.get-issue-status.outputs.statusName }}
-        ITEM_STATUS: ${{ inputs.item-status }}
+        NEW_STATUS: ${{ inputs.item-status }}
       id: compare-status-names
       if: ${{ github.event.issue && steps.get-project-fields.outputs.statusNames }}
       shell: python
