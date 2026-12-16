@@ -30,65 +30,85 @@ runs:
   using: 'composite'
   steps:
     - run: |
-        response=$(gh project item-add ${{ inputs.project-number }} --format json --owner ${{ inputs.project-owner }} --url ${{ inputs.issue-url || github.event.issue.html_url || github.event.pull_request.html_url }})
-        echo "itemId=$(echo $response | jq -r '.id')" >> "$GITHUB_OUTPUT"
+        response=$(gh project item-add "$PROJECT_NUMBER" --format json --owner "$PROJECT_OWNER" --url "$ITEM_URL")
+        echo "itemId=$(echo "$response" | jq -r '.id')" >> "$GITHUB_OUTPUT"
+        echo "itemUrl=$ITEM_URL" >> "$GITHUB_OUTPUT"
       env:
         GITHUB_TOKEN: ${{ inputs.project-token }}
+        PROJECT_NUMBER: ${{ inputs.project-number }}
+        PROJECT_OWNER: ${{ inputs.project-owner }}
+        ITEM_URL: ${{ inputs.issue-url || github.event.issue.html_url || github.event.pull_request.html_url }}
       id: add-to-project
       shell: bash
 
     - run: |
-        response=$(gh issue view ${{ github.event.issue.number }} --repo ${{ github.repository }} --json projectItems)
-        echo "statusName=$(echo $response | jq -r '.projectItems[] | .status.name')" >> "$GITHUB_OUTPUT"
+        response=$(gh issue view "$ISSUE_NUMBER" --repo "$REPO" --json projectItems)
+        echo "statusName=$(echo "$response" | jq -r '.projectItems[] | .status.name')" >> "$GITHUB_OUTPUT"
       env:
         GITHUB_TOKEN: ${{ inputs.project-token }}
+        ISSUE_NUMBER: ${{ github.event.issue.number }}
+        REPO: ${{ github.repository }}
       id: get-issue-status
       if: ${{ github.event.issue }}
       shell: bash
 
     - run: |
-        response=$(gh project field-list ${{ inputs.project-number }} --format json --owner ${{ inputs.project-owner }})
-        echo "statusNames=$(echo $response | jq -r '.fields[] | select(.name == "Status") | [.options[].name] | join(",")')" >> "$GITHUB_OUTPUT"
+        response=$(gh project field-list "$PROJECT_NUMBER" --format json --owner "$PROJECT_OWNER")
+        echo "statusNames=$(echo "$response" | jq -r '.fields[] | select(.name == "Status") | [.options[].name] | join(",")')" >> "$GITHUB_OUTPUT"
       env:
         GITHUB_TOKEN: ${{ inputs.project-token }}
+        PROJECT_NUMBER: ${{ inputs.project-number }}
+        PROJECT_OWNER: ${{ inputs.project-owner }}
       id: get-project-fields
       if: ${{ github.event.issue && steps.get-issue-status.outputs.statusName }}
       shell: bash
 
     - run: |
         import difflib as dl, os
-        status_names = "${{ steps.get-project-fields.outputs.statusNames }}".split(",")
+        status_names = os.environ["STATUS_NAMES"].split(",")
         find_similar = lambda xs, x: next(i for i, y in enumerate(xs) if dl.SequenceMatcher(None, x, y).ratio() > 0.5)
-        old_status_idx = find_similar(status_names, "${{ steps.get-issue-status.outputs.statusName }}")
-        new_status_idx = find_similar(status_names, "${{ inputs.item-status }}")
+        old_status_idx = find_similar(status_names, os.environ["OLD_STATUS"])
+        new_status_idx = find_similar(status_names, os.environ["NEW_STATUS"])
         cmp = lambda a, b: (a > b) - (a < b)
         with open(os.environ["GITHUB_OUTPUT"], 'a') as f:
           f.write("compareResult=" + str(cmp(old_status_idx, new_status_idx)) + "\n")
+      env:
+        STATUS_NAMES: ${{ steps.get-project-fields.outputs.statusNames }}
+        OLD_STATUS: ${{ steps.get-issue-status.outputs.statusName }}
+        NEW_STATUS: ${{ inputs.item-status }}
       id: compare-status-names
       if: ${{ github.event.issue && steps.get-project-fields.outputs.statusNames }}
       shell: python
 
-    - uses: titoportas/update-project-fields@v0.1.0
+    - run: |
+        gh project item-edit "$PROJECT_NUMBER" --owner "$PROJECT_OWNER" --url "$ITEM_URL" \
+          --field Status --value "$ITEM_STATUS"
+      env:
+        GITHUB_TOKEN: ${{ inputs.project-token }}
+        PROJECT_NUMBER: ${{ inputs.project-number }}
+        PROJECT_OWNER: ${{ inputs.project-owner }}
+        ITEM_URL: ${{ steps.add-to-project.outputs.itemUrl }}
+        ITEM_STATUS: ${{ inputs.item-status }}
       if: ${{ steps.compare-status-names.outputs.compareResult != '1' }}
-      with:
-        project-url: https://github.com/orgs/${{ inputs.project-owner }}/projects/${{ inputs.project-number }}
-        github-token: ${{ inputs.project-token }}
-        item-id: ${{ steps.add-to-project.outputs.itemId }}
-        field-keys: Status
-        field-values: ${{ inputs.item-status }}
+      shell: bash
 
     - run: |
         response=$(curl -fs -H "Authorization: Token $GITHUB_TOKEN" \
-          https://api.github.com/repos/${{ github.repository }}/collaborators/${{ github.event.pull_request.user.login }}/permission)
-        echo "hasWrite=$(echo $response | jq -r '.user.permissions.push')" >> "$GITHUB_OUTPUT"
+          "https://api.github.com/repos/$REPO/collaborators/$AUTHOR/permission")
+        echo "hasWrite=$(echo "$response" | jq -r '.user.permissions.push')" >> "$GITHUB_OUTPUT"
       env:
         GITHUB_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        AUTHOR: ${{ github.event.pull_request.user.login }}
       id: check-author-permissions
       if: ${{ inputs.assign-author == 'true' && github.event.pull_request && toJSON(github.event.pull_request.assignees) == '[]' && github.event.pull_request.user.type != 'Bot' }}
       shell: bash
 
-    - run: gh pr edit ${{ github.event.pull_request.number }} --repo ${{ github.repository }} --add-assignee ${{ github.event.pull_request.user.login }}
+    - run: gh pr edit "$PR_NUMBER" --repo "$REPO" --add-assignee "$AUTHOR"
       env:
         GITHUB_TOKEN: ${{ github.token }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        REPO: ${{ github.repository }}
+        AUTHOR: ${{ github.event.pull_request.user.login }}
       if: ${{ steps.check-author-permissions.outputs.hasWrite == 'true' }}
       shell: bash
