@@ -30,10 +30,14 @@ runs:
   using: 'composite'
   steps:
     - run: |
-        response=$(gh project item-add ${{ inputs.project-number }} --format json --owner ${{ inputs.project-owner }} --url ${{ inputs.issue-url || github.event.issue.html_url || github.event.pull_request.html_url }})
-        echo "itemId=$(echo $response | jq -r '.id')" >> "$GITHUB_OUTPUT"
+        response=$(gh project item-add "$PROJECT_NUMBER" --format json --owner "$PROJECT_OWNER" --url "$ITEM_URL")
+        echo "itemId=$(echo "$response" | jq -r '.id')" >> "$GITHUB_OUTPUT"
+        echo "itemUrl=$ITEM_URL" >> "$GITHUB_OUTPUT"
       env:
         GITHUB_TOKEN: ${{ inputs.project-token }}
+        PROJECT_NUMBER: ${{ inputs.project-number }}
+        PROJECT_OWNER: ${{ inputs.project-owner }}
+        ITEM_URL: ${{ inputs.issue-url || github.event.issue.html_url || github.event.pull_request.html_url }}
       id: add-to-project
       shell: bash
 
@@ -47,10 +51,12 @@ runs:
       shell: bash
 
     - run: |
-        response=$(gh project field-list ${{ inputs.project-number }} --format json --owner ${{ inputs.project-owner }})
-        echo "statusNames=$(echo $response | jq -r '.fields[] | select(.name == "Status") | [.options[].name] | join(",")')" >> "$GITHUB_OUTPUT"
+        response=$(gh project field-list "$PROJECT_NUMBER" --format json --owner "$PROJECT_OWNER")
+        echo "statusNames=$(echo "$response" | jq -r '.fields[] | select(.name == "Status") | [.options[].name] | join(",")')" >> "$GITHUB_OUTPUT"
       env:
         GITHUB_TOKEN: ${{ inputs.project-token }}
+        PROJECT_NUMBER: ${{ inputs.project-number }}
+        PROJECT_OWNER: ${{ inputs.project-owner }}
       id: get-project-fields
       if: ${{ github.event.issue && steps.get-issue-status.outputs.statusName }}
       shell: bash
@@ -69,23 +75,14 @@ runs:
       shell: python
 
     - run: |
-        project_id=$(gh project view "$PROJECT_NUMBER" --owner "$PROJECT_OWNER" --format json --jq .id)
-        field=$(gh project field-list "$PROJECT_NUMBER" --owner "$PROJECT_OWNER" --format json \
-          --jq '.fields[] | select(.name == "Status")')
-        field_id=$(jq -r .id <<< "$field")
-        option_id=$(jq -r --arg s "$ITEM_STATUS" '.options[] | select(.name == $s) | .id' <<< "$field")
-        if [ -z "$option_id" ]; then
-          echo "::error::No Status option named '$ITEM_STATUS'"
-          exit 1
-        fi
-        gh project item-edit --id "$ITEM_ID" --project-id "$project_id" \
-          --field-id "$field_id" --single-select-option-id "$option_id"
+        gh project item-edit "$PROJECT_NUMBER" --owner "$PROJECT_OWNER" --url "$ITEM_URL" \
+          --field Status --value "$ITEM_STATUS"
       env:
         GITHUB_TOKEN: ${{ inputs.project-token }}
         PROJECT_NUMBER: ${{ inputs.project-number }}
         PROJECT_OWNER: ${{ inputs.project-owner }}
+        ITEM_URL: ${{ steps.add-to-project.outputs.itemUrl }}
         ITEM_STATUS: ${{ inputs.item-status }}
-        ITEM_ID: ${{ steps.add-to-project.outputs.itemId }}
       if: ${{ steps.compare-status-names.outputs.compareResult != '1' }}
       shell: bash
 
