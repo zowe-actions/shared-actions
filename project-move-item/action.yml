@@ -42,10 +42,12 @@ runs:
       shell: bash
 
     - run: |
-        response=$(gh issue view ${{ github.event.issue.number }} --repo ${{ github.repository }} --json projectItems)
-        echo "statusName=$(echo $response | jq -r '.projectItems[] | .status.name')" >> "$GITHUB_OUTPUT"
+        response=$(gh issue view "$ISSUE_NUMBER" --repo "$REPO" --json projectItems)
+        echo "statusName=$(echo "$response" | jq -r '.projectItems[] | .status.name')" >> "$GITHUB_OUTPUT"
       env:
         GITHUB_TOKEN: ${{ inputs.project-token }}
+        ISSUE_NUMBER: ${{ github.event.issue.number }}
+        REPO: ${{ github.repository }}
       id: get-issue-status
       if: ${{ github.event.issue }}
       shell: bash
@@ -63,13 +65,17 @@ runs:
 
     - run: |
         import difflib as dl, os
-        status_names = "${{ steps.get-project-fields.outputs.statusNames }}".split(",")
+        status_names = os.environ["STATUS_NAMES"].split(",")
         find_similar = lambda xs, x: next(i for i, y in enumerate(xs) if dl.SequenceMatcher(None, x, y).ratio() > 0.5)
-        old_status_idx = find_similar(status_names, "${{ steps.get-issue-status.outputs.statusName }}")
-        new_status_idx = find_similar(status_names, "${{ inputs.item-status }}")
+        old_status_idx = find_similar(status_names, os.environ["OLD_STATUS"])
+        new_status_idx = find_similar(status_names, os.environ["ITEM_STATUS"])
         cmp = lambda a, b: (a > b) - (a < b)
         with open(os.environ["GITHUB_OUTPUT"], 'a') as f:
           f.write("compareResult=" + str(cmp(old_status_idx, new_status_idx)) + "\n")
+      env:
+        STATUS_NAMES: ${{ steps.get-project-fields.outputs.statusNames }}
+        OLD_STATUS: ${{ steps.get-issue-status.outputs.statusName }}
+        ITEM_STATUS: ${{ inputs.item-status }}
       id: compare-status-names
       if: ${{ github.event.issue && steps.get-project-fields.outputs.statusNames }}
       shell: python
@@ -89,7 +95,7 @@ runs:
     - run: |
         response=$(curl -fs -H "Authorization: Token $GITHUB_TOKEN" \
           "https://api.github.com/repos/$REPO/collaborators/$AUTHOR/permission")
-        echo "hasWrite=$(echo $response | jq -r '.user.permissions.push')" >> "$GITHUB_OUTPUT"
+        echo "hasWrite=$(echo "$response" | jq -r '.user.permissions.push')" >> "$GITHUB_OUTPUT"
       env:
         GITHUB_TOKEN: ${{ github.token }}
         REPO: ${{ github.repository }}
